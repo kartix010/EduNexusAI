@@ -6625,6 +6625,7 @@
         window.kxMessageEdit?.reset();
         input.value = "";
         input.dispatchEvent(new Event('input',{bubbles:true}));
+        if (window.matchMedia?.('(max-width: 850px)').matches) input.blur();
       }
       chatScroll.follow();
 
@@ -9270,18 +9271,9 @@ document.querySelector('.chat-input button[type="submit"]')?.addEventListener('c
   body.study-screens[data-study-screen="pyq-vault-section"] .hero-feature-text.mobile-only {
     margin:0 0 24px !important;padding:0 !important;
   }
-  /* Full-screen native-app AI Tutor on mobile: hide tall hero heading so composer + Send stay 100% visible without scrolling. */
-  body.study-screens[data-study-screen="doubt"] #doubt > .section-heading { display:none !important; }
-  body.study-screens[data-study-screen="doubt"] #doubt { padding:8px 10px 0 !important; }
-  body.study-screens[data-study-screen="doubt"] #doubt .tutor {
-    height:max(240px,calc(var(--study-viewport-height,100dvh) - var(--study-header-height,0px) - var(--study-page-clearance,84px) - env(safe-area-inset-top,0px) - 8px)) !important;
-    min-height:0 !important;
-  }
-  body.study-screens.typing-mode[data-study-screen="doubt"] #doubt .tutor {
-    height:max(220px,calc(var(--study-viewport-height,100dvh) - env(safe-area-inset-top,0px) - 16px)) !important;
-  }
-  body.study-screens[data-study-screen="doubt"] #doubt .chat { height:100% !important; min-height:0 !important; display:flex !important; flex-direction:column !important; }
-  body.study-screens[data-study-screen="doubt"] #doubt .chat-message-window { flex:1 1 auto !important; min-height:0 !important; }
+  /* Each tab scrolls through its own content. Keep the original Tutor dimensions. */
+  body.study-screens[data-study-screen="doubt"] #doubt > .section-heading { display:flex !important; }
+  body.study-screens[data-study-screen="doubt"] #doubt .chat { min-height:0 !important; }
   body.study-screens[data-study-screen="doubt"] #doubt .chat-input { flex:0 0 auto; }
   body.study-screens #doubt #messages { overscroll-behavior-y:auto !important; }
   .mobile-nav-ai[aria-current="page"] { box-shadow:0 0 0 2px #5ee7c5,0 0 18px #5ee7c540; }
