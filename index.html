@@ -165,26 +165,32 @@
        🚀 TARGET 4: THE ULTIMATE POLISH (FINAL DETAILS)
        ================================================== */
 
-    /* 🔥 1. 2050 NEON SCROLLBAR 🔥 */
+    /* 🔥 1. 2050 SLEEK RAZOR-THIN SCROLLBAR 🔥 */
     ::-webkit-scrollbar {
-      width: 8px;
-      /* Ekdum patla aur sleek */
+      width: 4px;
+      height: 4px;
     }
 
     ::-webkit-scrollbar-track {
-      background: #070a12;
-      /* Deep dark background */
+      background: transparent;
     }
 
     ::-webkit-scrollbar-thumb {
-      background: rgba(94, 231, 197, 0.4);
-      /* Neon teal ka transparent glow */
-      border-radius: 10px;
+      background: rgba(94, 231, 197, 0.25);
+      border-radius: 999px;
     }
 
     ::-webkit-scrollbar-thumb:hover {
-      background: rgba(94, 231, 197, 1);
-      /* Hover par solid neon aag */
+      background: rgba(94, 231, 197, 0.55);
+    }
+
+    #login-overlay {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    #login-overlay::-webkit-scrollbar {
+      display: none;
     }
 
     /* 🔥 2. MODAL "GOT IT" BUTTON EXPLOSION 🔥 */
@@ -2582,7 +2588,7 @@
 
     /* 🔥 PREMIUM SCROLLBAR FIX 🔥 */
     .messages::-webkit-scrollbar {
-      width: 8px;
+      width: 4px;
     }
 
     .messages::-webkit-scrollbar-track {
@@ -4729,11 +4735,12 @@
         sessionStorage.removeItem('edunexus_auth_redirect_pending');
         window._kxAuthState.redirectSettled = true;
         if (result && result.user) {
-          const isNew = Boolean(result.additionalUserInfo?.isNewUser);
-          window._kxAuthState.isFirstLoginPending = isNew;
+          window._kxAuthState.isFirstLoginPending = true;
+          sessionStorage.setItem('edunexus_show_how_it_works', '1');
           const name = result.user.displayName ? result.user.displayName.split(" ")[0] : (result.user.email ? result.user.email.split("@")[0] : "Student");
           localStorage.setItem('studymate_username', name);
           if (typeof showToast === 'function') showToast("✅ Login Successful! Welcome " + name);
+          if (typeof activateUser === 'function') activateUser(name, true, result.user.uid);
         } else if (wasRedirectPending && !firebase.auth().currentUser) {
           if (typeof showToast === 'function') showToast("⚠️ Redirect sign-in couldn't complete in this browser. Try Chrome/Safari or Email login.");
           if (typeof window._kxShowLoginOverlay === 'function') window._kxShowLoginOverlay();
@@ -4761,12 +4768,17 @@
       }
       setAuthBtnBusy(btn, true);
       showToast("⏳ Connecting to " + label + "...");
+      // Set BEFORE OAuth fires so onAuthStateChanged never beats .then() and skips How It Works
+      window._kxAuthState.isFirstLoginPending = true;
 
       // Standalone iOS/Android PWAs often block OAuth popups -> redirect works seamlessly there
       if (isStandalonePWA() && /iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
         sessionStorage.setItem('edunexus_auth_redirect_pending', '1');
+        sessionStorage.setItem('edunexus_show_how_it_works', '1');
         firebase.auth().signInWithRedirect(provider).catch((err) => {
+          window._kxAuthState.isFirstLoginPending = false;
           sessionStorage.removeItem('edunexus_auth_redirect_pending');
+          sessionStorage.removeItem('edunexus_show_how_it_works');
           setAuthBtnBusy(btn, false);
           showToast("❌ " + label + " Login Failed: " + (err.message || err.code));
         });
@@ -4774,12 +4786,10 @@
       }
 
       firebase.auth().signInWithPopup(provider).then((result) => {
-        const isNew = Boolean(result.additionalUserInfo?.isNewUser);
-        window._kxAuthState.isFirstLoginPending = isNew;
         const name = result.user.displayName ? result.user.displayName.split(" ")[0] : (result.user.email ? result.user.email.split("@")[0] : "Student");
         localStorage.setItem('studymate_username', name);
         showToast("✅ Login Successful! Welcome " + name);
-        if (typeof activateUser === 'function') activateUser(name, isNew, result.user.uid);
+        if (typeof activateUser === 'function') activateUser(name, true, result.user.uid);
       }).catch((err) => {
         const shouldRedirect =
           err.code === 'auth/popup-blocked' ||
@@ -4789,14 +4799,19 @@
         if (shouldRedirect) {
           showToast("↪️ Switching to secure redirect login...");
           sessionStorage.setItem('edunexus_auth_redirect_pending', '1');
+          sessionStorage.setItem('edunexus_show_how_it_works', '1');
           firebase.auth().signInWithRedirect(provider).catch((rErr) => {
+            window._kxAuthState.isFirstLoginPending = false;
             sessionStorage.removeItem('edunexus_auth_redirect_pending');
+            sessionStorage.removeItem('edunexus_show_how_it_works');
             setAuthBtnBusy(btn, false);
             showToast("❌ " + label + " Login Failed: " + (rErr.message || rErr.code));
           });
           return;
         }
 
+        window._kxAuthState.isFirstLoginPending = false;
+        sessionStorage.removeItem('edunexus_show_how_it_works');
         if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') {
           showToast("⚠️ Login cancelled. Tap again to retry.");
         } else if (err.code === 'auth/account-exists-with-different-credential') {
@@ -5207,8 +5222,9 @@
           console.log("Error getting document:", error);
         });
 
-        const isFirst = Boolean(window._kxAuthState?.isFirstLoginPending);
+        const isFirst = Boolean(window._kxAuthState?.isFirstLoginPending) || sessionStorage.getItem('edunexus_show_how_it_works') === '1';
         if (window._kxAuthState) window._kxAuthState.isFirstLoginPending = false;
+        sessionStorage.removeItem('edunexus_show_how_it_works');
         if (typeof activateUser === 'function') {
           activateUser(name, isFirst, user.uid);
         }
@@ -5243,13 +5259,20 @@
     function activateUser(name, isFirstTime, uid = null) {
       const resolvedUid = uid || firebase.auth().currentUser?.uid || name;
       if (window._kxAuthState && window._kxAuthState.activatedUid === resolvedUid) {
-        // Already activated for this session — just ensure overlay stays hidden
+        // Already activated for this session — ensure overlay stays hidden & How It Works still opens if requested
         document.documentElement.classList.add('already-logged-in');
         const ov = document.getElementById('login-overlay');
         if (ov) { ov.style.opacity = '0'; ov.style.visibility = 'hidden'; ov.style.display = 'none'; }
+        if (isFirstTime && !window._kxAuthState.howItWorksShown) {
+          window._kxAuthState.howItWorksShown = true;
+          openExplanation();
+        }
         return;
       }
-      if (window._kxAuthState) window._kxAuthState.activatedUid = resolvedUid;
+      if (window._kxAuthState) {
+        window._kxAuthState.activatedUid = resolvedUid;
+        window._kxAuthState.howItWorksShown = Boolean(isFirstTime);
+      }
       document.documentElement.classList.add('already-logged-in');
 
       document.body.classList.remove('no-scroll');
@@ -8356,6 +8379,17 @@
     event.preventDefault();
     navigate(id,{focus:event.detail===0});
   },true);
+  // Prevent Send button tap from blurring textarea mid-tap while keyboard is open (1-tap instant send on iOS & Android)
+  const chatSendBtn = document.querySelector('#doubt .chat-input button[type="submit"]');
+  if (chatSendBtn) {
+    const keepFocusOnTap = (ev) => {
+      if (document.activeElement && document.activeElement.id === 'question') {
+        ev.preventDefault();
+      }
+    };
+    chatSendBtn.addEventListener('pointerdown', keepFocusOnTap);
+    chatSendBtn.addEventListener('mousedown', keepFocusOnTap);
+  }
   document.addEventListener('focusin',syncFocus);
   document.addEventListener('focusout',()=>queueMicrotask(syncFocus));
   if(typeof ResizeObserver!=='undefined') {
@@ -9236,9 +9270,18 @@ document.querySelector('.chat-input button[type="submit"]')?.addEventListener('c
   body.study-screens[data-study-screen="pyq-vault-section"] .hero-feature-text.mobile-only {
     margin:0 0 24px !important;padding:0 !important;
   }
-  /* Each tab scrolls through its own content. Keep the original Tutor dimensions. */
-  body.study-screens[data-study-screen="doubt"] #doubt > .section-heading { display:flex !important; }
-  body.study-screens[data-study-screen="doubt"] #doubt .chat { min-height:0 !important; }
+  /* Full-screen native-app AI Tutor on mobile: hide tall hero heading so composer + Send stay 100% visible without scrolling. */
+  body.study-screens[data-study-screen="doubt"] #doubt > .section-heading { display:none !important; }
+  body.study-screens[data-study-screen="doubt"] #doubt { padding:8px 10px 0 !important; }
+  body.study-screens[data-study-screen="doubt"] #doubt .tutor {
+    height:max(240px,calc(var(--study-viewport-height,100dvh) - var(--study-header-height,0px) - var(--study-page-clearance,84px) - env(safe-area-inset-top,0px) - 8px)) !important;
+    min-height:0 !important;
+  }
+  body.study-screens.typing-mode[data-study-screen="doubt"] #doubt .tutor {
+    height:max(220px,calc(var(--study-viewport-height,100dvh) - env(safe-area-inset-top,0px) - 16px)) !important;
+  }
+  body.study-screens[data-study-screen="doubt"] #doubt .chat { height:100% !important; min-height:0 !important; display:flex !important; flex-direction:column !important; }
+  body.study-screens[data-study-screen="doubt"] #doubt .chat-message-window { flex:1 1 auto !important; min-height:0 !important; }
   body.study-screens[data-study-screen="doubt"] #doubt .chat-input { flex:0 0 auto; }
   body.study-screens #doubt #messages { overscroll-behavior-y:auto !important; }
   .mobile-nav-ai[aria-current="page"] { box-shadow:0 0 0 2px #5ee7c5,0 0 18px #5ee7c540; }
