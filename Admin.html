@@ -315,6 +315,14 @@
 </head>
 
 <body>
+    <!-- 🔒 STRICT GOD-MODE GATE (kartik421kartik@gmail.com ONLY) -->
+    <div id="godGateOverlay" style="position:fixed; inset:0; background:#04060a; z-index:99999; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; text-align:center; padding:24px;">
+        <div style="font-size:44px;">🔒</div>
+        <h2 style="font-family:'Space Grotesk',sans-serif; color:#fff; margin:0; letter-spacing:1px;">KX GOD-MODE CONTROL ROOM</h2>
+        <p id="godGateMsg" style="color:#727d91; font-size:14px; max-width:360px; margin:0;">Authorized Admin verification required to access live telemetry.</p>
+        <button id="godGateLoginBtn" onclick="signInGodAdmin()" style="background:linear-gradient(135deg, #8b7cff, #5ee7c5); color:#000; font-weight:800; border:none; padding:12px 26px; border-radius:10px; cursor:pointer; font-size:14px; box-shadow:0 0 24px rgba(94,231,197,0.35);">🔑 Verify Admin Google Account</button>
+    </div>
+
     <!-- 🔑 GOD LOGIN BUTTON -->
     <!-- 🔑 GOD LOGIN BUTTON -->
     <button id="godLoginBtn" onclick="firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider())"
@@ -481,118 +489,157 @@
             }, 4000);
         }
 
-        db.collectionGroup('activity_logs')
-            .orderBy('timestamp', 'desc')
-            .limit(50)
-            .onSnapshot((snapshot) => {
+        const GOD_ADMIN_EMAIL = "kartik421kartik@gmail.com";
+        let _radarUnsub = null;
+        window._adminUserMeta = {};
 
-                // 🚨 टोस्ट नोटिफिकेशन
-                if (!isFirstLoad) {
-                    snapshot.docChanges().forEach((change) => {
-                        if (change.type === 'added') {
-                            const newLog = change.doc.data();
-                            const uName = newLog.userName || "Unknown User";
-                            fireHackerToast(uName, newLog.action);
-                        }
-                    });
+        function escAdmin(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function signInGodAdmin() {
+            const provider = new firebase.auth.GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: 'select_account' });
+            firebase.auth().signInWithPopup(provider).catch((err) => {
+                if (err.code === 'auth/popup-blocked') {
+                    firebase.auth().signInWithRedirect(provider);
+                } else {
+                    const msgEl = document.getElementById('godGateMsg');
+                    if (msgEl) msgEl.textContent = "❌ Login failed: " + (err.message || err.code);
                 }
-                isFirstLoad = false;
+            });
+        }
 
-                tableBody.innerHTML = '';
+        function stopAdminRadar() {
+            if (_radarUnsub) { _radarUnsub(); _radarUnsub = null; }
+        }
 
-                let timeCounts = {};
-                let uniqueEmails = new Set();
-                let totalActions = 0;
+        function startAdminRadar() {
+            if (_radarUnsub) return;
+            isFirstLoad = true;
+            _radarUnsub = db.collectionGroup('activity_logs')
+                .orderBy('timestamp', 'desc')
+                .limit(50)
+                .onSnapshot((snapshot) => {
 
-                if (snapshot.empty) {
-                    tableBody.innerHTML = '<tr><td colspan="5" style="text-align: center;">No activity found yet!</td></tr>';
-                    return;
-                }
+                    // 🚨 टोस्ट नोटिफिकेशन
+                    if (!isFirstLoad) {
+                        snapshot.docChanges().forEach((change) => {
+                            if (change.type === 'added') {
+                                const newLog = change.doc.data();
+                                const uName = escAdmin(newLog.userName || "Unknown User");
+                                fireHackerToast(uName, escAdmin(newLog.action || 'ACTIVITY'));
+                            }
+                        });
+                    }
+                    isFirstLoad = false;
 
-                snapshot.forEach((doc) => {
-                    const data = doc.data();
-                    const docId = doc.id; // हर लॉग की यूनीक ID
-                    totalActions++;
+                    let timeCounts = {};
+                    let uniqueEmails = new Set();
+                    let totalActions = 0;
 
-                    if (data.userEmail && data.userEmail !== "N/A") {
-                        uniqueEmails.add(data.userEmail);
+                    if (snapshot.empty) {
+                        tableBody.innerHTML = '<tr><td colspan="6" style="text-align: center;">No activity found yet!</td></tr>';
+                        return;
                     }
 
-                    let timeString = "Just now";
-                    let chartTimeSlot = "Now";
+                    let rowsHtml = '';
+                    const pendingChecks = [];
 
-                    if (data.timestamp) {
-                        const date = data.timestamp.toDate();
-                        timeString = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-                        chartTimeSlot = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                    }
+                    snapshot.forEach((doc) => {
+                        const data = doc.data();
+                        const docId = doc.id;
+                        totalActions++;
 
-                    timeCounts[chartTimeSlot] = (timeCounts[chartTimeSlot] || 0) + 1;
-
-                    // 🔥 NEXT LEVEL LOGIC: अगर एक्शन AI_TUTOR है, तो बटन दिखाओ! 🔥
-                    let detailsHTML = data.details;
-
-                    if (data.action === 'ASKED_AI_TUTOR') {
-                        // डेटा को डब्बे में सेव कर लो ताकि बटन दबाने पर काम आये
-                        window.interceptedChats[docId] = { q: data.question, a: data.aiAnswer };
-                        // अगर असली सवाल आ गया है, तो 'View Chat' बटन दिखाओ
-                        if (data.question && data.aiAnswer) {
-                            detailsHTML = `<button class="view-chat-btn" onclick="openChatModal('${docId}')">View Chat 👁️</button>`;
-                        } else {
-                            detailsHTML = `<span style="color: #727d91; font-size: 11px;">Waiting for payload...</span>`;
+                        if (data.userEmail && data.userEmail !== "N/A") {
+                            uniqueEmails.add(data.userEmail);
                         }
-                    }
-                    const userId = doc.ref.parent.parent.id; // User ID निकालो
-                    detailsHTML += ` <button class="view-chat-btn" style="background:#ff4757; color:#fff; border:none; margin-left: 5px;" onclick="kickUser('${userId}', '${data.userName}')">KICK OUT</button>`;
-                    detailsHTML += ` <button class="view-chat-btn" style="border-color:#ff4757; color:#ff4757; margin-left: 10px;" onclick="sendCustomAlert('${userId}', '${data.userName}')">Push Alert 🚀</button>`;
-                    // 🎯 SMART CHECK: टेबल की रो (Row) बनाओ और स्टेटस के लिए एक खाली डब्बा (Checking...) रख दो
-                    const row = `
-                        <tr>
-                            <td style="color: #fff; font-weight: bold;">${timeString}</td>
-                            <td style="color: #fff;">${data.userName || "Unknown"}</td>
-                            <td>${data.userEmail || "N/A"}</td>
-                            <td><span class="action-badge">${data.action}</span></td>
-                            <td>${detailsHTML}</td>
-                            <td id="status-${docId}">Checking... ⏳</td> <!-- 👈 नया कॉलम -->
-                        </tr>
-                    `;
-                    tableBody.innerHTML += row;
 
-                    // 🎯 BACKROUND CHECK: फायरबेस से पूछो कि इस बच्चे के पास टोकन है या नहीं
-                    db.collection('users').doc(userId).get().then((userDoc) => {
-                        const statusCell = document.getElementById(`status-${docId}`);
-                        if (statusCell) {
-                            if (userDoc.exists && userDoc.data().fcmToken) {
-                                // अगर टोकन मिल गया, तो हरा सिग्नल दे दो!
-                                statusCell.innerHTML = '<span style="color: #00ff00; font-weight: bold;">🟢 ARMED</span>';
+                        let timeString = "Just now";
+                        let chartTimeSlot = "Now";
+
+                        if (data.timestamp) {
+                            const date = data.timestamp.toDate();
+                            timeString = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                            chartTimeSlot = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                        }
+
+                        timeCounts[chartTimeSlot] = (timeCounts[chartTimeSlot] || 0) + 1;
+
+                        const userId = doc.ref.parent.parent.id;
+                        const safeDocId = escAdmin(docId);
+                        const safeUserName = escAdmin(data.userName || "Unknown");
+                        const safeEmail = escAdmin(data.userEmail || "N/A");
+                        const safeAction = escAdmin(data.action || "EVENT");
+                        window._adminUserMeta[docId] = { userId, userName: String(data.userName || "Unknown") };
+
+                        let detailsHTML = escAdmin(data.details || '');
+
+                        if (data.action === 'ASKED_AI_TUTOR') {
+                            window.interceptedChats[docId] = { q: data.question, a: data.aiAnswer };
+                            if (data.question && data.aiAnswer) {
+                                detailsHTML = `<button class="view-chat-btn" onclick="openChatModal('${safeDocId}')">View Chat 👁️</button>`;
                             } else {
-                                // अगर टोकन नहीं है, तो लाल सिग्नल दे दो!
-                                statusCell.innerHTML = '<span style="color: #ff4757; font-weight: bold;">🔴 PENDING</span>';
+                                detailsHTML = `<span style="color: #727d91; font-size: 11px;">Waiting for payload...</span>`;
                             }
                         }
+                        detailsHTML += ` <button class="view-chat-btn" style="background:#ff4757; color:#fff; border:none; margin-left: 5px;" onclick="kickUser(window._adminUserMeta['${safeDocId}'].userId, window._adminUserMeta['${safeDocId}'].userName)">KICK OUT</button>`;
+                        detailsHTML += ` <button class="view-chat-btn" style="border-color:#ff4757; color:#ff4757; margin-left: 10px;" onclick="sendCustomAlert(window._adminUserMeta['${safeDocId}'].userId, window._adminUserMeta['${safeDocId}'].userName)">Push Alert 🚀</button>`;
+
+                        rowsHtml += `
+                            <tr>
+                                <td style="color: #fff; font-weight: bold;">${escAdmin(timeString)}</td>
+                                <td style="color: #fff;">${safeUserName}</td>
+                                <td>${safeEmail}</td>
+                                <td><span class="action-badge">${safeAction}</span></td>
+                                <td>${detailsHTML}</td>
+                                <td id="status-${safeDocId}">Checking... ⏳</td>
+                            </tr>
+                        `;
+                        pendingChecks.push({ userId, docId });
                     });
 
-                    
+                    tableBody.innerHTML = rowsHtml;
+
+                    // Deduplicate user doc reads per snapshot
+                    const userCache = {};
+                    pendingChecks.forEach(({ userId, docId }) => {
+                        if (!userCache[userId]) {
+                            userCache[userId] = db.collection('users').doc(userId).get().catch(() => null);
+                        }
+                        userCache[userId].then((userDoc) => {
+                            const statusCell = document.getElementById(`status-${docId}`);
+                            if (statusCell) {
+                                if (userDoc && userDoc.exists && userDoc.data().fcmToken) {
+                                    statusCell.innerHTML = '<span style="color: #00ff00; font-weight: bold;">🟢 ARMED</span>';
+                                } else {
+                                    statusCell.innerHTML = '<span style="color: #ff4757; font-weight: bold;">🔴 PENDING</span>';
+                                }
+                            }
+                        });
+                    });
+
+                    // UPDATE STAT CARDS
+                    document.getElementById('totalHits').innerText = totalActions;
+                    document.getElementById('uniqueUsers').innerText = uniqueEmails.size;
+
+                    // UPDATE GRAPH (Single clean update)
+                    const labels = Object.keys(timeCounts).reverse();
+                    const counts = Object.values(timeCounts).reverse();
+                    activityChart.data.labels = labels;
+                    activityChart.data.datasets[0].data = counts;
+                    activityChart.update();
+
+                    if (typeof filterRadar === 'function') filterRadar();
+                }, (error) => {
+                    console.error("Error fetching logs: ", error);
                 });
-
-                // UPDATE STAT CARDS
-                document.getElementById('totalHits').innerText = totalActions;
-                document.getElementById('uniqueUsers').innerText = uniqueEmails.size;
-
-                // UPDATE GRAPH
-                const labels = Object.keys(timeCounts).reverse();
-                const counts = Object.values(timeCounts).reverse();
-                activityChart.data.labels = labels;
-                activityChart.data.datasets[0].data = counts;
-                activityChart.update();
-                // (तेरा पुराना कोड)
-                activityChart.update();
-
-                // 🚨 नया डेटा आते ही सर्च फ़िल्टर वापस लगाओ!
-                if (typeof filterRadar === 'function') filterRadar();
-            }, (error) => {
-                console.error("Error fetching logs: ", error);
-            });
+        }
 
         // 🔥 4. TARGET LOCK SEARCH LOGIC 🔥
         function filterRadar() {
@@ -662,23 +709,35 @@
         
         
 
-        // 👁️ GOD-MODE PROFILE FETCHER
+        // 👁️ STRICT GOD-MODE AUTH GATE (kartik421kartik@gmail.com ONLY)
         firebase.auth().onAuthStateChanged((user) => {
             const loginBtn = document.getElementById('godLoginBtn');
-            if (user && loginBtn) {
-                // जैसे ही गॉड लॉगिन होगा, उसकी असली फोटो और नाम निकाल लो
-                const pic = user.photoURL || "https://i.ibb.co/Kz0LvSg9/logo.png";
-                const name = user.displayName ? user.displayName.split(" ")[0].toUpperCase() : "GOD";
+            const gate = document.getElementById('godGateOverlay');
+            const gateMsg = document.getElementById('godGateMsg');
 
-                // बटन को बदलकर प्रीमियम एडमिन बैज बना दो
-                loginBtn.innerHTML = `<img src="${pic}" style="width: 26px; height: 26px; border-radius: 50%; border: 1px solid #5ee7c5; object-fit: cover;"> <span style="font-size:12px; font-weight:800;">${name} (ADMIN)</span>`;
+            if (user && user.email === GOD_ADMIN_EMAIL && user.emailVerified) {
+                if (gate) gate.style.display = 'none';
+                startAdminRadar();
 
-                // बटन का रंग बदलकर हैकर-थीम (Purple/Neon) कर दो
-                loginBtn.style.background = "rgba(139, 124, 255, 0.15)";
-                loginBtn.style.color = "#8b7cff";
-                loginBtn.style.border = "1px solid rgba(139, 124, 255, 0.5)";
-                loginBtn.style.boxShadow = "0 0 15px rgba(139, 124, 255, 0.2)";
-                loginBtn.onclick = null; // लॉगिन होने के बाद दोबारा क्लिक न हो
+                if (loginBtn) {
+                    const pic = user.photoURL || "./logo.png";
+                    const name = escAdmin(user.displayName ? user.displayName.split(" ")[0].toUpperCase() : "GOD");
+                    loginBtn.innerHTML = `<img src="${escAdmin(pic)}" style="width: 26px; height: 26px; border-radius: 50%; border: 1px solid #5ee7c5; object-fit: cover;"> <span style="font-size:12px; font-weight:800;">${name} (ADMIN)</span>`;
+                    loginBtn.style.background = "rgba(139, 124, 255, 0.15)";
+                    loginBtn.style.color = "#8b7cff";
+                    loginBtn.style.border = "1px solid rgba(139, 124, 255, 0.5)";
+                    loginBtn.style.boxShadow = "0 0 15px rgba(139, 124, 255, 0.2)";
+                    loginBtn.onclick = null;
+                }
+            } else {
+                stopAdminRadar();
+                if (gate) gate.style.display = 'flex';
+                if (user) {
+                    if (gateMsg) gateMsg.textContent = "🚫 Access Denied: " + (user.email || "Unknown account") + " is not authorized.";
+                    firebase.auth().signOut().catch(() => {});
+                } else {
+                    if (gateMsg) gateMsg.textContent = "Authorized Admin verification required to access live telemetry.";
+                }
             }
         });
         // 📢 PROJECT EMP BLAST (GLOBAL MEGAPHONE)
