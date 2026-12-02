@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#050505">
   <title>EduNexus AI — The Ultimate AI-Powered Learning Companion</title>
 
@@ -274,7 +274,10 @@
       align-items: center;
       transition: opacity 0.5s ease, visibility 0.5s;
       perspective: 1000px;
-      overflow: hidden;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      padding: env(safe-area-inset-top, 12px) 12px env(safe-area-inset-bottom, 12px);
     }
 
     /* Particles Background Container */
@@ -4587,17 +4590,25 @@
     };
 
     firebase.initializeApp(firebaseConfig);
-    const analytics = firebase.analytics();
-    // 🚀 FCM PUSH NOTIFICATION ENGINE (ULTIMATE GOD TIER) 🚀
-    const messaging = firebase.messaging();
+    let analytics = null;
+    try { analytics = firebase.analytics(); } catch (e) { console.warn('Analytics skipped:', e?.message || e); }
+    // 🚀 FCM PUSH NOTIFICATION ENGINE (iOS Safari Safe) 🚀
+    let messaging = null;
+    try {
+      if (typeof firebase.messaging === 'function' && (!firebase.messaging.isSupported || firebase.messaging.isSupported())) {
+        messaging = firebase.messaging();
+      }
+    } catch (e) { console.warn('FCM unsupported on this browser:', e?.message || e); }
 
     function requestNotificationPermission() {
+      if (!messaging || !('Notification' in window) || !('serviceWorker' in navigator)) return;
       Notification.requestPermission().then((permission) => {
         if (permission === 'granted') {
           console.log('Notification permission granted! System Armed.');
 
-          // 🛠️ FIX: पहले सर्विस वर्कर को ज़िंदा करो (Register), फिर टोकन मांगो!
-          navigator.serviceWorker.register('./edunexus-sw.js')
+          // 🛠️ FIX: Existing SW registration reuse karo (ya register karo), phir token mango!
+          navigator.serviceWorker.getRegistration('./edunexus-sw.js')
+            .then((existing) => existing || navigator.serviceWorker.register('./edunexus-sw.js'))
             .then((registration) => {
               console.log('✅ Service Worker Registered Successfully!');
 
@@ -4630,18 +4641,14 @@
       });
     }
 
-    // जैसे ही बच्चा लॉगिन हो, 3 सेकंड बाद उससे परमिशन मांग लो!
+    // जैसे ही बच्चा लॉगिन हो, 3 सेकंड बाद उससे परमिशन मांग लो! (Single guarded listener)
+    let _notifPromptScheduledForUid = null;
     firebase.auth().onAuthStateChanged((user) => {
-      if (user) {
+      if (user && _notifPromptScheduledForUid !== user.uid) {
+        _notifPromptScheduledForUid = user.uid;
         setTimeout(requestNotificationPermission, 3000);
-      }
-    });
-
-
-    // जैसे ही बच्चा लॉगिन हो, 3 सेकंड बाद उससे परमिशन मांग लो!
-    firebase.auth().onAuthStateChanged((user) => {
-      if (user) {
-        setTimeout(requestNotificationPermission, 3000);
+      } else if (!user) {
+        _notifPromptScheduledForUid = null;
       }
     });
 
@@ -4687,72 +4694,187 @@
       }).catch(err => showToast("❌ Error: " + err.message));
     }
 
+    // 🔥 UNIVERSAL MOBILE / iOS / PWA / DESKTOP AUTH ENGINE 🔥
+    window._kxAuthState = {
+      isFirstLoginPending: false,
+      activatedUid: null,
+      redirectSettled: false
+    };
+
+    // Ensure LOCAL persistence across reloads & redirects (especially on iOS Safari / Android PWA)
+    try {
+      firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+    } catch (e) {}
+
+    function isInAppWebView() {
+      const ua = navigator.userAgent || '';
+      return /Instagram|FBAN|FBAV|FB_IAB|Snapchat|Line\/|Twitter|WhatsApp|WebView|; wv\)/i.test(ua);
+    }
+
+    function isStandalonePWA() {
+      return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    }
+
+    function setAuthBtnBusy(btn, busy) {
+      if (!btn) return;
+      btn.style.opacity = busy ? '0.55' : '1';
+      btn.style.pointerEvents = busy ? 'none' : 'auto';
+      btn.disabled = !!busy;
+    }
+
+    // Always resolve any pending OAuth redirect when returning to the app
+    (function handleAuthRedirectReturn() {
+      const wasRedirectPending = sessionStorage.getItem('edunexus_auth_redirect_pending') === '1';
+      firebase.auth().getRedirectResult().then((result) => {
+        sessionStorage.removeItem('edunexus_auth_redirect_pending');
+        window._kxAuthState.redirectSettled = true;
+        if (result && result.user) {
+          const isNew = Boolean(result.additionalUserInfo?.isNewUser);
+          window._kxAuthState.isFirstLoginPending = isNew;
+          const name = result.user.displayName ? result.user.displayName.split(" ")[0] : (result.user.email ? result.user.email.split("@")[0] : "Student");
+          localStorage.setItem('studymate_username', name);
+          if (typeof showToast === 'function') showToast("✅ Login Successful! Welcome " + name);
+        } else if (wasRedirectPending && !firebase.auth().currentUser) {
+          if (typeof showToast === 'function') showToast("⚠️ Redirect sign-in couldn't complete in this browser. Try Chrome/Safari or Email login.");
+          if (typeof window._kxShowLoginOverlay === 'function') window._kxShowLoginOverlay();
+        }
+      }).catch((err) => {
+        sessionStorage.removeItem('edunexus_auth_redirect_pending');
+        window._kxAuthState.redirectSettled = true;
+        if (typeof showToast === 'function') {
+          if (err.code === 'auth/account-exists-with-different-credential') {
+            showToast("⚠️ Account already exists with another sign-in method (try Google or Email).");
+          } else {
+            showToast("❌ Sign-In Error: " + (err.message || err.code));
+          }
+        }
+        if (!firebase.auth().currentUser && typeof window._kxShowLoginOverlay === 'function') {
+          window._kxShowLoginOverlay();
+        }
+      });
+    })();
+
+    function startOAuthLogin(provider, btn, label) {
+      if (isInAppWebView()) {
+        showToast("⚠️ Open EduNexus in Chrome or Safari for " + label + " login (in-app browsers block it), or use Email login below.");
+        return;
+      }
+      setAuthBtnBusy(btn, true);
+      showToast("⏳ Connecting to " + label + "...");
+
+      // Standalone iOS/Android PWAs often block OAuth popups -> redirect works seamlessly there
+      if (isStandalonePWA() && /iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
+        sessionStorage.setItem('edunexus_auth_redirect_pending', '1');
+        firebase.auth().signInWithRedirect(provider).catch((err) => {
+          sessionStorage.removeItem('edunexus_auth_redirect_pending');
+          setAuthBtnBusy(btn, false);
+          showToast("❌ " + label + " Login Failed: " + (err.message || err.code));
+        });
+        return;
+      }
+
+      firebase.auth().signInWithPopup(provider).then((result) => {
+        const isNew = Boolean(result.additionalUserInfo?.isNewUser);
+        window._kxAuthState.isFirstLoginPending = isNew;
+        const name = result.user.displayName ? result.user.displayName.split(" ")[0] : (result.user.email ? result.user.email.split("@")[0] : "Student");
+        localStorage.setItem('studymate_username', name);
+        showToast("✅ Login Successful! Welcome " + name);
+        if (typeof activateUser === 'function') activateUser(name, isNew, result.user.uid);
+      }).catch((err) => {
+        const shouldRedirect =
+          err.code === 'auth/popup-blocked' ||
+          err.code === 'auth/operation-not-supported-in-this-environment' ||
+          err.code === 'auth/web-storage-unsupported';
+
+        if (shouldRedirect) {
+          showToast("↪️ Switching to secure redirect login...");
+          sessionStorage.setItem('edunexus_auth_redirect_pending', '1');
+          firebase.auth().signInWithRedirect(provider).catch((rErr) => {
+            sessionStorage.removeItem('edunexus_auth_redirect_pending');
+            setAuthBtnBusy(btn, false);
+            showToast("❌ " + label + " Login Failed: " + (rErr.message || rErr.code));
+          });
+          return;
+        }
+
+        if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') {
+          showToast("⚠️ Login cancelled. Tap again to retry.");
+        } else if (err.code === 'auth/account-exists-with-different-credential') {
+          showToast("⚠️ This email is already linked to another login method. Use Google or Email.");
+        } else {
+          showToast("❌ " + label + " Login Failed: " + (err.message || err.code));
+        }
+        setAuthBtnBusy(btn, false);
+      }).finally(() => {
+        if (sessionStorage.getItem('edunexus_auth_redirect_pending') !== '1') {
+          setAuthBtnBusy(btn, false);
+        }
+      });
+    }
+
     document.getElementById('emailLoginForm').addEventListener('submit', function (e) {
       e.preventDefault();
       const email = document.getElementById('authEmail').value.trim();
       const pass = document.getElementById('authPassword').value.trim();
       const btnText = document.getElementById('submitBtnText');
+      const submitBtn = e.target.querySelector('button[type="submit"]');
 
       const originalText = btnText.innerText;
       btnText.innerText = "Processing... ";
+      if (submitBtn) submitBtn.disabled = true;
 
       if (isSignUp) {
         const name = document.getElementById('authName').value.trim();
-        if (!name) { showToast("⚠️ Name is required for Sign Up!"); btnText.innerText = originalText; return; }
+        if (!name) {
+          showToast("⚠️ Name is required for Sign Up!");
+          btnText.innerText = originalText;
+          if (submitBtn) submitBtn.disabled = false;
+          return;
+        }
 
+        window._kxAuthState.isFirstLoginPending = true;
         firebase.auth().createUserWithEmailAndPassword(email, pass)
           .then((cred) => {
             return cred.user.updateProfile({ displayName: name }).then(() => {
               localStorage.setItem('studymate_username', name);
-              activateUser(name, true);
+              btnText.innerText = originalText;
+              if (submitBtn) submitBtn.disabled = false;
+              if (typeof activateUser === 'function') activateUser(name, true, cred.user.uid);
             });
           })
-          .catch(err => { showToast("❌ " + err.message); btnText.innerText = originalText; });
+          .catch((err) => {
+            window._kxAuthState.isFirstLoginPending = false;
+            showToast("❌ " + err.message);
+            btnText.innerText = originalText;
+            if (submitBtn) submitBtn.disabled = false;
+          });
       } else {
+        window._kxAuthState.isFirstLoginPending = false;
         firebase.auth().signInWithEmailAndPassword(email, pass)
           .then((cred) => {
             const name = cred.user.displayName || email.split('@')[0];
             localStorage.setItem('studymate_username', name);
-            activateUser(name, false);
+            btnText.innerText = originalText;
+            if (submitBtn) submitBtn.disabled = false;
+            if (typeof activateUser === 'function') activateUser(name, false, cred.user.uid);
           })
-          .catch(err => { showToast("❌ " + err.message); btnText.innerText = originalText; });
+          .catch((err) => {
+            showToast("❌ " + err.message);
+            btnText.innerText = originalText;
+            if (submitBtn) submitBtn.disabled = false;
+          });
       }
     });
 
     document.getElementById('googleBtn').addEventListener('click', () => {
       const provider = new firebase.auth.GoogleAuthProvider();
-      const googleBtn = document.getElementById('googleBtn');
-      googleBtn.style.opacity = '0.5';
-      googleBtn.style.pointerEvents = 'none';
-      showToast("⏳ Secure Login Initiated...");
-
-      // 🔥 THE FINAL FIX: Popup everywhere. It bypasses Chrome's strict mobile tracking blocks. 🔥
-      firebase.auth().signInWithPopup(provider).then((result) => {
-        const name = result.user.displayName ? result.user.displayName.split(" ")[0] : "Student";
-        localStorage.setItem('studymate_username', name);
-        showToast("✅ Login Successful! Welcome " + name);
-        if (typeof activateUser === 'function') activateUser(name, true);
-      }).catch(err => {
-        // Agar bacche ne galti se popup band kar diya toh error mat dikhao, bas reset kar do
-        if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') {
-          showToast("⚠️ Login cancelled. Click again to retry.");
-        } else {
-          showToast("❌ Login Failed: " + err.message);
-        }
-      }).finally(() => {
-        googleBtn.style.opacity = '1';
-        googleBtn.style.pointerEvents = 'auto';
-      });
+      provider.setCustomParameters({ prompt: 'select_account' });
+      startOAuthLogin(provider, document.getElementById('googleBtn'), 'Google');
     });
-
 
     document.getElementById('githubBtn').addEventListener('click', () => {
       const provider = new firebase.auth.GithubAuthProvider();
-      firebase.auth().signInWithPopup(provider).then((result) => {
-        const name = result.user.displayName || "Pro Developer";
-        localStorage.setItem('studymate_username', name);
-        activateUser(name, true);
-      }).catch(err => showToast("GitHub Login Failed: " + err.message));
+      startOAuthLogin(provider, document.getElementById('githubBtn'), 'GitHub');
     });
 
     document.getElementById('phoneBtn').addEventListener('click', () => {
@@ -4910,16 +5032,52 @@
       }
     });
 
+    let _unsubLiveAlerts = null;
+    let _unsubKillSwitch = null;
+    let _unsubBroadcast = null;
+
+    function cleanupUserRealtimeListeners() {
+      if (_unsubLiveAlerts) { _unsubLiveAlerts(); _unsubLiveAlerts = null; }
+      if (_unsubKillSwitch) { _unsubKillSwitch(); _unsubKillSwitch = null; }
+      if (_unsubBroadcast) { _unsubBroadcast(); _unsubBroadcast = null; }
+    }
+
+    function renderAvatar(av, fallbackName) {
+      if (!av) return;
+      const pic = localStorage.getItem('edunexus_pic');
+      if (pic && /^https?:\/\//i.test(pic)) {
+        av.textContent = '';
+        const img = document.createElement('img');
+        img.src = pic;
+        img.alt = (fallbackName || 'Student') + ' avatar';
+        img.style.cssText = 'width:100%; height:100%; border-radius:50%; object-fit:cover;';
+        img.onerror = () => {
+          av.textContent = (fallbackName || 'S').charAt(0).toUpperCase();
+          av.style.padding = '';
+          av.style.background = '';
+        };
+        av.appendChild(img);
+        av.style.padding = '0';
+        av.style.background = 'transparent';
+      } else {
+        av.textContent = (fallbackName || 'S').charAt(0).toUpperCase();
+        av.style.padding = '';
+        av.style.background = '';
+      }
+    }
+
     firebase.auth().onAuthStateChanged((user) => {
+      cleanupUserRealtimeListeners();
       selectProgressAccount(user?.uid || null);
       if (user) {
         // 🎯 1. SMART PERSONAL TARGET RECEIVER (NO UGLY POPUPS)
-        firebase.firestore().collection('users').doc(user.uid).collection('live_alerts')
+        _unsubLiveAlerts = firebase.firestore().collection('users').doc(user.uid).collection('live_alerts')
           .where('read', '==', false)
           .onSnapshot((snapshot) => {
             snapshot.docChanges().forEach((change) => {
               if (change.type === 'added') {
                 const alertData = change.doc.data();
+                const safeAlertMsg = escapeHtml(String(alertData?.message || ''));
 
                 // एकदम हैकर लेवल लाल रंग का स्लीक UI
                 const notif = document.createElement('div');
@@ -4929,7 +5087,7 @@
                   <div style="background: rgba(255, 71, 87, 0.2); color: #ff4757; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 16px; flex-shrink: 0; box-shadow: 0 0 10px rgba(255,71,87,0.2);">⚠️</div>
                   <div style="flex: 1;">
                     <b style="color: #ff4757; font-size: 11px; letter-spacing: 1px; text-transform: uppercase;">Direct Admin Alert</b>
-                    <p style="margin: 4px 0 0; font-size: 13px; line-height: 1.4; color: #dce2ee;">${alertData.message}</p>
+                    <p style="margin: 4px 0 0; font-size: 13px; line-height: 1.4; color: #dce2ee;">${safeAlertMsg}</p>
                   </div>
                   <button onclick="this.parentElement.style.transform='translateX(0)'; setTimeout(()=>this.parentElement.remove(), 500);" style="background: transparent; border: none; color: #727d91; cursor: pointer; font-size: 16px; padding: 0; transition: 0.3s;" onmouseover="this.style.color='#ff4757'" onmouseout="this.style.color='#727d91'">×</button>
                 `;
@@ -4948,7 +5106,7 @@
         const name = user.displayName || user.email.split('@')[0];
         localStorage.setItem('studymate_username', name);
         // SECRET KILL SWITCH LISTENER
-        firebase.firestore().collection('users').doc(user.uid)
+        _unsubKillSwitch = firebase.firestore().collection('users').doc(user.uid)
           .onSnapshot((doc) => {
             const userData = doc.data();
             if (userData && userData.isKicked === true) {
@@ -4961,7 +5119,7 @@
             }
           });
         // 📢 2. SMART SILENT GLOBAL BROADCAST (WITH CLASS FILTER)
-        firebase.firestore().collection('server_controls').doc('broadcast')
+        _unsubBroadcast = firebase.firestore().collection('server_controls').doc('broadcast')
           .onSnapshot((doc) => {
             if (doc.exists) {
               const data = doc.data();
@@ -4969,7 +5127,7 @@
               const msgTime = data.timestamp ? data.timestamp.toDate().getTime() : now;
 
               if (data.active && (now - msgTime < 60000)) {
-                let msg = data.message;
+                let msg = String(data.message || '');
                 const userClass = localStorage.getItem('edunexus_class') || "";
 
                 // 🔥 THE GOD-TIER SMART FILTER LOGIC 🔥
@@ -4977,7 +5135,7 @@
                 if (msg.startsWith('[Class 12]') && !userClass.includes('12')) return;
 
                 // नोटिफिकेशन में दिखाने से पहले [Class 11] वाला टैग गायब कर दो (Magic 🪄)
-                msg = msg.replace('[Class 11]', '').replace('[Class 12]', '').trim();
+                msg = escapeHtml(msg.replace('[Class 11]', '').replace('[Class 12]', '').trim());
 
                 // पर्पल रंग का प्रीमियम UI
                 const notif = document.createElement('div');
@@ -4999,26 +5157,14 @@
             }
           });
 
-
-
-        // 🔥 REAL GOOGLE PROFILE PIC MAGIC 🔥
+        // 🔥 REAL GOOGLE PROFILE PIC MAGIC (Clean, Zero-Interval) 🔥
         if (user.photoURL) {
           localStorage.setItem('edunexus_pic', user.photoURL);
         } else {
           localStorage.removeItem('edunexus_pic');
         }
-
-        setInterval(() => {
-          const pic = localStorage.getItem('edunexus_pic');
-          const avatars = [document.getElementById('profileAvatar'), document.getElementById('modalAvatar')];
-          avatars.forEach(av => {
-            if (av && pic && !av.innerHTML.includes('img')) {
-              av.innerHTML = `<img src="${pic}" style="width:100%; height:100%; border-radius:50%; object-fit:cover;">`;
-              av.style.padding = "0";
-              av.style.background = "transparent";
-            }
-          });
-        }, 500);
+        renderAvatar(document.getElementById('profileAvatar'), name);
+        renderAvatar(document.getElementById('modalAvatar'), name);
 
         const overlay = document.getElementById('login-overlay');
         const mainContent = document.getElementById('main-content');
@@ -5061,30 +5207,50 @@
           console.log("Error getting document:", error);
         });
 
+        const isFirst = Boolean(window._kxAuthState?.isFirstLoginPending);
+        if (window._kxAuthState) window._kxAuthState.isFirstLoginPending = false;
         if (typeof activateUser === 'function') {
-          activateUser(name, false);
+          activateUser(name, isFirst, user.uid);
         }
       } else {
-        // 🔥 SABSE ZAROORI FIX: Agar localStorage mein pehle se username hai, 
-        // toh Firebase ke initial 'null' state ki wajah se login mat dikhao!
-        if (localStorage.getItem('studymate_username')) {
-          console.log("Waiting for Firebase session restore...");
+        // If an OAuth redirect is actively returning, wait briefly for getRedirectResult()
+        if (sessionStorage.getItem('edunexus_auth_redirect_pending') === '1' && !window._kxAuthState?.redirectSettled) {
+          console.log("Waiting for OAuth redirect completion...");
           return;
         }
-
-        // Agar sach mein user logged out hai, tabhi login overlay dikhao
-        const overlay = document.getElementById('login-overlay');
-        const mainContent = document.getElementById('main-content');
-        if (overlay) {
-          overlay.style.display = 'flex';
-          overlay.style.opacity = '1';
-          overlay.style.visibility = 'visible';
-        }
-        if (mainContent) {
-          mainContent.classList.add('blurred');
-        }
+        if (window._kxAuthState) window._kxAuthState.activatedUid = null;
+        // Clear stale localStorage & already-logged-in class so expired sessions never deadlock
+        localStorage.removeItem('studymate_username');
+        localStorage.removeItem('edunexus_pic');
+        window._kxShowLoginOverlay();
       }
-    }); function activateUser(name, isFirstTime) {
+    });
+
+    window._kxShowLoginOverlay = function () {
+      document.documentElement.classList.remove('already-logged-in');
+      const overlay = document.getElementById('login-overlay');
+      const mainContent = document.getElementById('main-content');
+      if (overlay) {
+        overlay.style.display = 'flex';
+        overlay.style.opacity = '1';
+        overlay.style.visibility = 'visible';
+      }
+      if (mainContent) {
+        mainContent.classList.add('blurred');
+      }
+    };
+
+    function activateUser(name, isFirstTime, uid = null) {
+      const resolvedUid = uid || firebase.auth().currentUser?.uid || name;
+      if (window._kxAuthState && window._kxAuthState.activatedUid === resolvedUid) {
+        // Already activated for this session — just ensure overlay stays hidden
+        document.documentElement.classList.add('already-logged-in');
+        const ov = document.getElementById('login-overlay');
+        if (ov) { ov.style.opacity = '0'; ov.style.visibility = 'hidden'; ov.style.display = 'none'; }
+        return;
+      }
+      if (window._kxAuthState) window._kxAuthState.activatedUid = resolvedUid;
+      document.documentElement.classList.add('already-logged-in');
 
       document.body.classList.remove('no-scroll');
       const overlay = document.getElementById('login-overlay');
@@ -5110,9 +5276,9 @@
 
       // Baaki tera normal code
       document.getElementById('profileName').textContent = name;
-      document.getElementById('profileAvatar').textContent = name.charAt(0).toUpperCase();
+      renderAvatar(document.getElementById('profileAvatar'), name);
       document.getElementById('planEmptyTitle').textContent = `${name}'s personalized plan will appear here`;
-      if (!window.studyChats?.ready()) document.getElementById('messages').innerHTML = `<div class="message ai"><span class="msg-avatar">✦</span><div>Hey ${name} 👋 KX Core! initialized.. Ready for a quiz or a concept decode today?</div></div>`;
+      if (!window.studyChats?.ready()) document.getElementById('messages').innerHTML = `<div class="message ai"><span class="msg-avatar">✦</span><div>Hey ${escapeHtml(name)} 👋 KX Core! initialized.. Ready for a quiz or a concept decode today?</div></div>`;
 
 
       // 🔥 GOD-TIER TRACKER: Har Login par chalega aur Error dikhayega 🔥
@@ -5139,6 +5305,7 @@
         localStorage.removeItem('edunexus_mastery');
         localStorage.removeItem('edunexus_class');
         localStorage.removeItem('edunexus_school');
+        localStorage.removeItem('edunexus_pic');
 
         // 2. FIREBASE ka connection cut karo (ASLI LOGOUT)
         firebase.auth().signOut().then(() => {
@@ -5156,7 +5323,7 @@
       const name = localStorage.getItem('studymate_username') || "Student";
       const email = firebase.auth().currentUser ? firebase.auth().currentUser.email : "Not Connected";
 
-      document.getElementById('modalAvatar').textContent = name.charAt(0).toUpperCase();
+      renderAvatar(document.getElementById('modalAvatar'), name);
       document.getElementById('modalName').textContent = name;
       document.getElementById('modalEmail').textContent = email;
 
@@ -6242,7 +6409,7 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ quiz: { subject: sub, topic, count }, session_id: sessionId })
         });
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         if (quizOwner !== progressOwner || (window.studyChats && !window.studyChats.matches(quizHistoryToken))) { loading.remove(); return; }
         if (!response.ok || !validateQuizBank(data.quiz, count)) {
           loading.querySelector('.answer-content').textContent = data.reply || 'Quiz unavailable. Please try again after the server update finishes.';
@@ -6340,7 +6507,7 @@
         const selected = session.answers[i];
         return `Q${i + 1}: ${q.question}\nYour answer: ${selected < 0 ? 'Skipped' : q.options[selected]}\nCorrect answer: ${q.correct_answer}\nExplanation: ${q.explanation}`;
       }).join('\n\n');
-      chatMemory.push({ role: 'model', content: { text: escapeHtml(`Completed quiz: ${score}/${total}\n${summary}`) } });
+      chatMemory.push({ role: 'model', content: { text: `Completed quiz: ${score}/${total}\n${summary}` } });
       if (chatMemory.length > 12) chatMemory = chatMemory.slice(-12);
       window.studyChats?.syncMemory();
       const percentage = score / total * 100;
@@ -6498,7 +6665,7 @@
             if(operation.reveal) {
               const text=partial || '';
               if(chatMemory.length && chatMemory[chatMemory.length-1].role==='model')
-                chatMemory[chatMemory.length-1]={role:'model',content:{text:escapeHtml(text || '[Response stopped by user]')}};
+                chatMemory[chatMemory.length-1]={role:'model',content:{text:text || '[Response stopped by user]'}};
               window.studyChats?.replaceReply(historyToken,savedReplyId,text,'stopped');
               if(text) window.attachAnswerCopy?.(content,text);
               window.attachRegenerate?.(row,()=>requestReply(true));
@@ -6535,7 +6702,8 @@
         if(operation.cancelled || (window.studyChats && !window.studyChats.matches(historyToken))) return;
         clearTimeout(timeout);
         if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Empty reply');
-        let aiResponse = escapeHtml(data.reply);
+        const cleanReply = data.reply.replace(/\[SCORE:\s*\d+\/\d+\]/i, '').trim();
+        let aiResponse = escapeHtml(cleanReply);
 
         let userContent = { text: q };
         if (memImage) {
@@ -6544,22 +6712,19 @@
         }
 
         if (typeof chatMemory !== 'undefined') {
-          if(completedReply) chatMemory[chatMemory.length - 1] = { role: "model", content: { text: aiResponse } };
+          if(completedReply) chatMemory[chatMemory.length - 1] = { role: "model", content: { text: cleanReply } };
           else {
             chatMemory.push({ role: "user", content: userContent });
-            chatMemory.push({ role: "model", content: { text: aiResponse } });
+            chatMemory.push({ role: "model", content: { text: cleanReply } });
           }
           if (chatMemory.length > 12) chatMemory = chatMemory.slice(chatMemory.length - 12);
         }
-        const cleanReply = data.reply.replace(/\[SCORE:\s*\d+\/\d+\]/i, '').trim();
         if(completedReply) window.studyChats?.replaceReply(historyToken, savedReplyId, cleanReply);
         else savedReplyId = window.studyChats?.complete(historyToken, historyMessageId, cleanReply);
         completedReply = true;
-        // 🔥 1. CLEAN SCORE TAG & BOLD TEXT 🔥
-        aiResponse = aiResponse.replace(/\[SCORE:\s*\d+\/\d+\]/i, '').trim();
 
         // 👁️ GOD-EYE TRACKER: असली सवाल और जवाब Firebase में भेजो!
-        trackUserActivity("ASKED_AI_TUTOR", `Question Length: ${q.length} chars`, q, aiResponse);
+        trackUserActivity("ASKED_AI_TUTOR", `Question Length: ${q.length} chars`, q, cleanReply);
 
         aiResponse = formatTutorAnswer(aiResponse);
 
@@ -6902,7 +7067,11 @@
       const mainApp = document.getElementById('main-content');
       const planResultContainer = document.getElementById('planResult');
       const elementToPrint = document.getElementById('pdf-export-area');
-      const listWrapper = elementToPrint.querySelector('.plan-list-wrapper');
+      const listWrapper = elementToPrint ? elementToPrint.querySelector('.plan-list-wrapper') : null;
+      if (!elementToPrint || !listWrapper) {
+        showToast("⚠️ Please generate a study plan first!");
+        return;
+      }
 
       // 1. Scroll Unlock
       const originalMaxHeight = listWrapper.style.maxHeight;
@@ -7052,13 +7221,14 @@
         body: JSON.stringify({
           content: `🚨 **NEW USER REPLY!**\n🧑‍🎓 **User:** ${name}\n💬 **Message:** ${msg}`
         })
-      }).then(() => {
+      }).then((res) => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         showToast("✅ Reply sent securely to Admin!");
         document.getElementById('supportMsg').value = ""; // Box khali karo
         closeSupportModal(); // Modal band karo
         btnTxt.innerText = "Send to Admin";
       }).catch((err) => {
-        showToast("❌ Connection error! Try again.");
+        showToast("❌ Could not send reply! Try again.");
         btnTxt.innerText = "Send to Admin";
       });
     }
@@ -9616,11 +9786,19 @@ window.createPhotoCrop=(stage,img,onReady)=>{
 #doubt .messages > .message{animation:none !important;opacity:1 !important;transform:none !important;}
 #doubt .messages{scroll-behavior:auto;}
 </style>
+  <style id="kx-ios-mobile-polish">
+    @media (max-width: 768px) {
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+      textarea,
+      select {
+        font-size: 16px !important;
+      }
+    }
+    html, body {
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+  </style>
 </body>
 
 </html>
-
-
-
-
-
